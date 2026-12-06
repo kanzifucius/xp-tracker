@@ -19,16 +19,6 @@ import (
 	"github.com/kanzifucius/xp-tracker/pkg/store"
 )
 
-// mrPollConcurrency is the maximum number of concurrent MR GVR list calls per
-// poll cycle. 1055 GVRs polled sequentially takes minutes; a bounded worker
-// pool reduces that to seconds.
-//
-// This must be kept in proportion to the client QPS/Burst configured in
-// NewDynamicClient. At 20 workers and 100 QPS / 200 burst the initial wave
-// is absorbed by the burst allowance and steady-state throughput stays well
-// within the QPS ceiling.
-const mrPollConcurrency = 20
-
 // packageGVRs are the fixed, low-cardinality pkg.crossplane.io meta-types
 // polled each cycle. Package revisions (ProviderRevision, etc.) are excluded
 // on purpose. Function uses v1beta1 to match Crossplane 2.0.x samples; if a
