@@ -6,8 +6,6 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -19,7 +17,7 @@ const applyDiscoveredInventoryName = "ApplyDiscoveredInventory"
 func TestApplyDiscoveredUsesConfigMerge(t *testing.T) {
 	t.Parallel()
 
-	src, err := os.ReadFile(mainSourcePathForMerge(t))
+	src, err := os.ReadFile(exporterMainSourcePath(t))
 	if err != nil {
 		t.Fatalf("read main.go: %v", err)
 	}
@@ -128,26 +126,4 @@ func funcCallsIdentOrSelector(fn *ast.FuncDecl, name string) bool {
 		return true
 	})
 	return found
-}
-
-func findFunc(file *ast.File, name string) *ast.FuncDecl {
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Recv != nil {
-			continue
-		}
-		if fn.Name.Name == name {
-			return fn
-		}
-	}
-	return nil
-}
-
-func mainSourcePathForMerge(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	return filepath.Join(filepath.Dir(file), "main.go")
 }

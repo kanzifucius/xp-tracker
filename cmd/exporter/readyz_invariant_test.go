@@ -6,8 +6,6 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -17,7 +15,7 @@ import (
 func TestReadyzWaitsOnFirstPollDone(t *testing.T) {
 	t.Parallel()
 
-	src, err := os.ReadFile(mainSourcePath(t))
+	src, err := os.ReadFile(exporterMainSourcePath(t))
 	if err != nil {
 		t.Fatalf("read main.go: %v", err)
 	}
@@ -106,19 +104,6 @@ func assertReadyzUsesFirstPollDone(src string) error {
 	return fmt.Errorf("%s", strings.Join(errs, "\n"))
 }
 
-func findFunc(file *ast.File, name string) *ast.FuncDecl {
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Recv != nil {
-			continue
-		}
-		if fn.Name.Name == name {
-			return fn
-		}
-	}
-	return nil
-}
-
 func callName(call *ast.CallExpr) string {
 	switch fun := call.Fun.(type) {
 	case *ast.Ident:
@@ -137,13 +122,4 @@ func isTimeSleep(call *ast.CallExpr) bool {
 	}
 	ident, ok := sel.X.(*ast.Ident)
 	return ok && ident.Name == "time"
-}
-
-func mainSourcePath(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	return filepath.Join(filepath.Dir(file), "main.go")
 }
