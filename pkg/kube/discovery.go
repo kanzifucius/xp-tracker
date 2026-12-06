@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/prometheus/client_golang/prometheus"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -65,13 +66,7 @@ func DiscoverFromXRD(ctx context.Context, client dynamic.Interface) ([]schema.Gr
 		for _, item := range list.Items {
 			xrGVR, claimGVR, hasClaim, err := xrdToGVRs(item)
 			if err != nil {
-				name := item.GetName()
-				if name == "" {
-					name = "<unknown>"
-				}
-				reason := xrdSkipReason(err)
-				slog.Warn("skipping XRD with unusable spec", "xrd", name, "reason", reason, "error", err)
-				metrics.XRDDiscoverySkipped.WithLabelValues(reason).Inc()
+				skipUnusableDefinition("xrd", item.GetName(), err, xrdSkipReason(err), metrics.XRDDiscoverySkipped)
 				continue
 			}
 
@@ -106,13 +101,7 @@ func DiscoverMRGVRsFromMRDs(ctx context.Context, client dynamic.Interface) ([]sc
 
 		mrGVR, err := mrdToGVR(item)
 		if err != nil {
-			name := item.GetName()
-			if name == "" {
-				name = "<unknown>"
-			}
-			reason := mrdSkipReason(err)
-			slog.Warn("skipping MRD with unusable spec", "mrd", name, "reason", reason, "error", err)
-			metrics.MRDDiscoverySkipped.WithLabelValues(reason).Inc()
+			skipUnusableDefinition("mrd", item.GetName(), err, mrdSkipReason(err), metrics.MRDDiscoverySkipped)
 			continue
 		}
 
@@ -229,6 +218,16 @@ func selectCRDVersion(crd unstructured.Unstructured) (string, error) {
 	}
 
 	return "", errNoStorageOrServedVersion
+}
+
+// skipUnusableDefinition warns, increments the skip counter, and is the only
+// supported per-item failure path for XRD/MRD discovery (#50, #69).
+func skipUnusableDefinition(kind, name string, err error, reason string, counter *prometheus.CounterVec) {
+	if name == "" {
+		name = "<unknown>"
+	}
+	slog.Warn("skipping "+kind+" with unusable spec", kind, name, "reason", reason, "error", err)
+	counter.WithLabelValues(reason).Inc()
 }
 
 // mrdSkipReason maps a GVR-derivation error to a short Prometheus label value.
