@@ -293,7 +293,7 @@ func TestLoad_InvalidDiscoveryInterval(t *testing.T) {
 	}
 }
 
-func TestSnapshotAndReplaceInventory(t *testing.T) {
+func TestSnapshotAndApplyDiscoveredInventory(t *testing.T) {
 	cfg := &Config{
 		ClaimGVRs: []schema.GroupVersionResource{
 			{Group: "g", Version: "v1", Resource: "claims"},
@@ -308,7 +308,7 @@ func TestSnapshotAndReplaceInventory(t *testing.T) {
 		t.Fatalf("unexpected snapshot: %+v", snap)
 	}
 
-	cfg.ReplaceInventory(DiscoveredInventory{
+	cfg.ApplyDiscoveredInventory(DiscoveredInventory{
 		ClaimGVRs: []schema.GroupVersionResource{
 			{Group: "g", Version: "v1", Resource: "claims"},
 			{Group: "g", Version: "v1", Resource: "moreclaims"},
@@ -324,11 +324,99 @@ func TestSnapshotAndReplaceInventory(t *testing.T) {
 
 	snap = cfg.SnapshotPollTargets()
 	if len(snap.ClaimGVRs) != 2 || len(snap.XRGVRs) != 2 {
-		t.Fatalf("unexpected inventory after replace: %+v", snap)
+		t.Fatalf("unexpected inventory after apply: %+v", snap)
 	}
 	if !cfg.IsNamespacedXR(schema.GroupVersionResource{Group: "g", Version: "v1", Resource: "morexrs"}) {
-		t.Error("expected morexrs to be namespaced after replace")
+		t.Error("expected morexrs to be namespaced after apply")
 	}
+}
+
+func TestApplyDiscoveredInventory_AlwaysMergesEnv(t *testing.T) {
+	t.Parallel()
+
+	extraClaim := schema.GroupVersionResource{Group: "env", Version: "v1", Resource: "extraclaims"}
+	extraXR := schema.GroupVersionResource{Group: "env", Version: "v1", Resource: "extraxrs"}
+	extraMR := schema.GroupVersionResource{Group: "env", Version: "v1", Resource: "extramrs"}
+	discoveredClaim := schema.GroupVersionResource{Group: "g", Version: "v1", Resource: "claims"}
+	discoveredXR := schema.GroupVersionResource{Group: "g", Version: "v1", Resource: "xrs"}
+	discoveredMR := schema.GroupVersionResource{Group: "g", Version: "v1", Resource: "mrs"}
+
+	cfg := &Config{
+		EnvClaimGVRs: []schema.GroupVersionResource{extraClaim},
+		EnvXRGVRs:    []schema.GroupVersionResource{extraXR},
+		EnvMRGVRs:    []schema.GroupVersionResource{extraMR},
+	}
+	cfg.ApplyDiscoveredInventory(DiscoveredInventory{
+		ClaimGVRs:       []schema.GroupVersionResource{discoveredClaim},
+		XRGVRs:          []schema.GroupVersionResource{discoveredXR},
+		MRGVRs:          []schema.GroupVersionResource{discoveredMR},
+		XRGVRSScopes:    map[string]ResourceScope{},
+		MRGVRSScopes:    map[string]ResourceScope{},
+		MRProviderNames: map[string]string{},
+	})
+
+	snap := cfg.SnapshotPollTargets()
+	assertContainsGVR(t, snap.ClaimGVRs, "env/v1/extraclaims")
+	assertContainsGVR(t, snap.XRGVRs, "env/v1/extraxrs")
+	assertContainsGVR(t, snap.MRGVRs, "env/v1/extramrs")
+	assertContainsGVR(t, snap.ClaimGVRs, "g/v1/claims")
+}
+
+// TestApplyDiscoveredInventory_CatchesPre55Overwrite shows that installing
+// discovery-only slices via a raw assign (pre-#55) drops env overrides, while
+// ApplyDiscoveredInventory keeps them.
+func TestApplyDiscoveredInventory_CatchesPre55Overwrite(t *testing.T) {
+	t.Parallel()
+
+	extra := schema.GroupVersionResource{Group: "env", Version: "v1", Resource: "extraclaims"}
+	discovered := schema.GroupVersionResource{Group: "g", Version: "v1", Resource: "claims"}
+
+	// Pre-#55 mistake: assign discovered over inventory and ignore Env*.
+	broken := &Config{EnvClaimGVRs: []schema.GroupVersionResource{extra}}
+	broken.ClaimGVRs = []schema.GroupVersionResource{discovered}
+	if containsGVR(broken.ClaimGVRs, "env/v1/extraclaims") {
+		t.Fatal("precondition: raw assign must drop env override")
+	}
+
+	fixed := &Config{EnvClaimGVRs: []schema.GroupVersionResource{extra}}
+	fixed.ApplyDiscoveredInventory(DiscoveredInventory{
+		ClaimGVRs: []schema.GroupVersionResource{discovered},
+	})
+	if !containsGVR(fixed.ClaimGVRs, "env/v1/extraclaims") {
+		t.Fatal("ApplyDiscoveredInventory must merge EnvClaimGVRs (see #55) — do not assign discovery over ClaimGVRs")
+	}
+}
+
+func TestMergeGVRs(t *testing.T) {
+	t.Parallel()
+
+	a := schema.GroupVersionResource{Group: "g", Version: "v1", Resource: "as"}
+	b := schema.GroupVersionResource{Group: "g", Version: "v1", Resource: "bs"}
+	dup := schema.GroupVersionResource{Group: "g", Version: "v1", Resource: "as"}
+
+	got := MergeGVRs([]schema.GroupVersionResource{a}, []schema.GroupVersionResource{dup, b})
+	if len(got) != 2 {
+		t.Fatalf("expected 2 GVRs, got %d", len(got))
+	}
+	if gvrKey(got[0]) != "g/v1/as" || gvrKey(got[1]) != "g/v1/bs" {
+		t.Fatalf("unexpected merge order/content: %v", got)
+	}
+}
+
+func assertContainsGVR(t *testing.T, gvrs []schema.GroupVersionResource, want string) {
+	t.Helper()
+	if !containsGVR(gvrs, want) {
+		t.Fatalf("expected GVR %q in %v", want, gvrs)
+	}
+}
+
+func containsGVR(gvrs []schema.GroupVersionResource, want string) bool {
+	for _, gvr := range gvrs {
+		if gvrKey(gvr) == want {
+			return true
+		}
+	}
+	return false
 }
 
 func TestLoad_WithoutStaticGVRs(t *testing.T) {

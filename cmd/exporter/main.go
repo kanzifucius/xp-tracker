@@ -250,41 +250,14 @@ func applyDiscoveredGVRs(ctx context.Context, client dynamic.Interface, cfg *con
 		xrScopes = make(map[string]config.ResourceScope)
 	}
 
-	// Merge env overrides with freshly discovered sets (additive, deduplicated).
-	// Env slices are immutable after Load so re-discovery does not accumulate
-	// previously discovered GVRs that have since been removed from the cluster.
-	cfg.ReplaceInventory(config.DiscoveredInventory{
-		ClaimGVRs:       mergeGVRs(claimGVRs, cfg.EnvClaimGVRs),
-		XRGVRs:          mergeGVRs(xrGVRs, cfg.EnvXRGVRs),
-		MRGVRs:          mergeGVRs(mrGVRs, cfg.EnvMRGVRs),
+	cfg.ApplyDiscoveredInventory(config.DiscoveredInventory{
+		ClaimGVRs:       claimGVRs,
+		XRGVRs:          xrGVRs,
+		MRGVRs:          mrGVRs,
 		XRGVRSScopes:    xrScopes,
 		MRGVRSScopes:    mrScopes,
 		MRProviderNames: providerNames,
 	})
 
 	return nil
-}
-
-// mergeGVRs returns discovered GVRs plus any extras not already present
-// (deduplicated by group/version/resource).
-func mergeGVRs(discovered, extra []schema.GroupVersionResource) []schema.GroupVersionResource {
-	seen := make(map[string]struct{}, len(discovered)+len(extra))
-	merged := make([]schema.GroupVersionResource, 0, len(discovered)+len(extra))
-	for _, gvr := range discovered {
-		key := gvr.Group + "/" + gvr.Version + "/" + gvr.Resource
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		merged = append(merged, gvr)
-	}
-	for _, gvr := range extra {
-		key := gvr.Group + "/" + gvr.Version + "/" + gvr.Resource
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		merged = append(merged, gvr)
-	}
-	return merged
 }
