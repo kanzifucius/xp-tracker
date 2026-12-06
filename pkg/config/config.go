@@ -29,8 +29,8 @@ const (
 //
 // GVR inventory fields (ClaimGVRs, XRGVRs, MRGVRs, and related scope/provider
 // maps) are guarded by mu so periodic XRD/MRD re-discovery can replace them
-// while the poller is running. Use SnapshotPollTargets / ReplaceInventory or
-// the locked accessors rather than reading those fields from another goroutine.
+// while the poller is running. Use SnapshotPollTargets / ApplyDiscoveredInventory
+// or the locked accessors rather than reading those fields from another goroutine.
 type Config struct {
 	mu sync.RWMutex
 
@@ -153,7 +153,8 @@ type PollTargets struct {
 	MRGVRs    []schema.GroupVersionResource
 }
 
-// DiscoveredInventory is a complete GVR inventory ready to install under lock.
+// DiscoveredInventory is the GVR set from XRD/MRD discovery (before env merge).
+// Pass it to ApplyDiscoveredInventory; do not pre-merge Env* slices (#55).
 type DiscoveredInventory struct {
 	ClaimGVRs       []schema.GroupVersionResource
 	XRGVRs          []schema.GroupVersionResource
@@ -414,16 +415,43 @@ func (c *Config) SnapshotPollTargets() PollTargets {
 	}
 }
 
-// ReplaceInventory atomically replaces the discovered GVR inventory.
-func (c *Config) ReplaceInventory(inv DiscoveredInventory) {
+// ApplyDiscoveredInventory installs XRD/MRD discovery results and always
+// merges EnvClaimGVRs / EnvXRGVRs / EnvMRGVRs (additive, deduplicated).
+// Callers must pass discovery-only slices — pre-merging or assigning discovered
+// sets over the env overrides was the #55 overwrite bug.
+func (c *Config) ApplyDiscoveredInventory(inv DiscoveredInventory) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.ClaimGVRs = inv.ClaimGVRs
-	c.XRGVRs = inv.XRGVRs
-	c.MRGVRs = inv.MRGVRs
+	c.ClaimGVRs = MergeGVRs(inv.ClaimGVRs, c.EnvClaimGVRs)
+	c.XRGVRs = MergeGVRs(inv.XRGVRs, c.EnvXRGVRs)
+	c.MRGVRs = MergeGVRs(inv.MRGVRs, c.EnvMRGVRs)
 	c.XRGVRSScopes = inv.XRGVRSScopes
 	c.MRGVRSScopes = inv.MRGVRSScopes
 	c.MRProviderNames = inv.MRProviderNames
+}
+
+// MergeGVRs returns discovered GVRs plus any extras not already present
+// (deduplicated by group/version/resource, discovered order preserved).
+func MergeGVRs(discovered, extra []schema.GroupVersionResource) []schema.GroupVersionResource {
+	seen := make(map[string]struct{}, len(discovered)+len(extra))
+	merged := make([]schema.GroupVersionResource, 0, len(discovered)+len(extra))
+	for _, gvr := range discovered {
+		key := gvrKey(gvr)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		merged = append(merged, gvr)
+	}
+	for _, gvr := range extra {
+		key := gvrKey(gvr)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		merged = append(merged, gvr)
+	}
+	return merged
 }
 
 // IsNamespacedXR reports whether the XR GVR is namespace-scoped.

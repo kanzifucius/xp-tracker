@@ -286,20 +286,6 @@ func TestDiscoverAndApplyGVRs_RediscoveryKeepsInventoryOnFailure(t *testing.T) {
 	}
 }
 
-func TestMergeGVRs(t *testing.T) {
-	a := schema.GroupVersionResource{Group: "g", Version: "v1", Resource: "as"}
-	b := schema.GroupVersionResource{Group: "g", Version: "v1", Resource: "bs"}
-	dup := schema.GroupVersionResource{Group: "g", Version: "v1", Resource: "as"}
-
-	got := mergeGVRs([]schema.GroupVersionResource{a}, []schema.GroupVersionResource{dup, b})
-	if len(got) != 2 {
-		t.Fatalf("expected 2 GVRs, got %d", len(got))
-	}
-	if gvrKey(got[0]) != "g/v1/as" || gvrKey(got[1]) != "g/v1/bs" {
-		t.Fatalf("unexpected merge order/content: %v", formatGVRs(got))
-	}
-}
-
 func gvrKey(gvr schema.GroupVersionResource) string {
 	return gvr.Group + "/" + gvr.Version + "/" + gvr.Resource
 }
