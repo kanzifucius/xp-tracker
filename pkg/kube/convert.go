@@ -34,30 +34,24 @@ func UnstructuredToClaim(obj unstructured.Unstructured, gvr schema.GroupVersionR
 		claim.Kind = resourceToKind(gvr.Resource)
 	}
 
-	// Extract creator annotation.
 	if cfg.CreatorAnnotationKey != "" {
 		claim.Creator = obj.GetAnnotations()[cfg.CreatorAnnotationKey]
 	}
-
-	// Extract team annotation.
 	if cfg.TeamAnnotationKey != "" {
 		claim.Team = obj.GetAnnotations()[cfg.TeamAnnotationKey]
 	}
 
 	claim.Paused = isPaused(obj)
 	claim.DeletedAt = deletionTimestamp(obj)
-
-	// Extract spec.resourceRef.name for composition enrichment.
 	claim.XRRef = nestedString(obj.Object, "spec", "resourceRef", "name")
 
-	// Extract composition from labels on the claim itself (some setups label claims directly).
+	// Some clusters label claims directly; prefer that over waiting for XR enrichment.
 	if cfg.CompositionLabelKey != "" {
 		if comp := obj.GetLabels()[cfg.CompositionLabelKey]; comp != "" {
 			claim.Composition = comp
 		}
 	}
 
-	// Extract standard Crossplane status conditions.
 	claim.Synced = extractConditionStatus(obj.Object, "Synced")
 	claim.Ready, claim.Reason = extractReadyCondition(obj.Object)
 
@@ -82,7 +76,6 @@ func UnstructuredToXR(obj unstructured.Unstructured, gvr schema.GroupVersionReso
 		xr.Kind = resourceToKind(gvr.Resource)
 	}
 
-	// Extract composition label.
 	labels := obj.GetLabels()
 	if cfg.CompositionLabelKey != "" {
 		xr.Composition = labels[cfg.CompositionLabelKey]
@@ -106,7 +99,6 @@ func UnstructuredToXR(obj unstructured.Unstructured, gvr schema.GroupVersionReso
 	xr.ResourceRefs = extractResourceRefs(obj.Object)
 	xr.CompositionRevision = compositionRevision(obj)
 
-	// Extract standard Crossplane status conditions.
 	xr.Synced = extractConditionStatus(obj.Object, "Synced")
 	xr.Ready, xr.Reason, xr.ReadyMessage, xr.ReadyLastTransition = extractReadyConditionDetail(obj.Object)
 

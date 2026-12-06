@@ -39,13 +39,9 @@ func NewDynamicClient() (dynamic.Interface, error) {
 	return dynamic.NewForConfig(cfg)
 }
 
-// applyClientLimits raises the default client-side rate limits.
-//
-// The Kubernetes client defaults (5 QPS / 10 burst) are too low when the
-// poller lists hundreds of MR GVRs concurrently. 100 QPS / 200 burst gives
-// the concurrent worker pool (mrPollConcurrency workers) enough headroom
-// without approaching EKS API server limits.
+// applyClientLimits raises the default client-side rate limits (5 QPS / 10
+// burst) so the MR poll worker pool has headroom. Values live in ratelimit.go.
 func applyClientLimits(cfg *rest.Config) {
-	cfg.QPS = 100
-	cfg.Burst = 200
+	cfg.QPS = clientQPS
+	cfg.Burst = clientBurst
 }

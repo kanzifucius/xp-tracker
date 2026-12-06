@@ -3,77 +3,62 @@
 ## Cursor Cloud specific instructions
 
 This repository is a **single Go product**: `xp-tracker`, a read-only Prometheus
-exporter for Crossplane that exposes inventory and status metrics for claims,
-composite resources (XRs), XR-linked managed resources (MRs), and low-cardinality
-package meta-types (Providers, Configurations, Functions). Claim series carry
-`creator`/`team`/`namespace` attribution; XR and MR series carry identity and
-claim-linkage labels; package series carry `kind`/`name`/`healthy`/`installed`;
-claim/XR/MR series also carry per-resource status (`ready`, `reason`, `paused`,
-`deleting`). Composition is resolved internally but is **not** a metric
-dimension. The entrypoint is `cmd/exporter`; the binary serves `:8080` with
-`/metrics`, `/healthz`, and `/readyz`.
+exporter for Crossplane claims, composite resources (XRs), XR-linked managed
+resources (MRs), and low-cardinality package meta-types. The entrypoint is
+`cmd/exporter` (`:8080` → `/metrics`, `/healthz`, `/readyz`).
+
+Product invariants that used to live only as prose are enforced in tests
+(discovery skip sibling parity, no `composition` inventory Prom label, `/readyz`
+waits on `FirstPollDone`, env GVR merge via `ApplyDiscoveredInventory`,
+toolchain pin alignment, MR poll concurrency ≤ client burst). Prefer extending
+those checks over restating rules here.
 
 ### Toolchain
 
-- **Go** is provided by the base image and the pinned toolchain (`go 1.26.11`,
-  see `go.mod` / `.mise.toml`) is fetched automatically on first `go` invocation.
-- **golangci-lint 2.9.0** is installed to `/usr/local/bin` by the environment
-  update script, so `make lint` works with no PATH changes. `mise` itself is
-  **not** installed; the versions it pins are provided directly instead.
+- **Go** and **golangci-lint** versions are pinned in `go.mod` and `.mise.toml`
+  (CI reads the same golangci-lint version). Do not hard-code version literals
+  in this file — `internal/invariants` fails if the pin files drift.
+- The Cloud Agent image provides Go; `golangci-lint` may need installing to a
+  user-writable `bin` if `/usr/local/bin` is not writable. `mise` itself is
+  **not** installed here.
 
 ### Standard dev commands (no cluster required)
 
-These are the CI-equivalent checks and use fakes — **no Kubernetes cluster is
-needed**. See the `Makefile` for the full list.
+CI-equivalent checks use fakes — **no Kubernetes cluster needed**. See the
+`Makefile`:
 
-- `make build` — build `bin/xp-tracker`
-- `make vet` — `go vet ./...`
-- `make lint` — `golangci-lint run ./...`
-- `make test` — `go test -race -count=1 ./...`
-- `make check` / `make ci` — run the above together
-- `make e2e` — kind + Crossplane 2.0.x + sample inventory (needs Docker, kind, helm, kubectl; **not** kindplane). CI runs this from `.github/workflows/e2e.yml` on `workflow_dispatch`, weekday 06:00 UTC cron, and pull requests labelled `e2e` only.
+- `make build` / `make vet` / `make lint` / `make test`
+- `make check` / `make ci`
+- `make e2e` — kind + Crossplane 2.0.x + sample inventory (Docker, kind, helm,
+  kubectl; **not** kindplane). CI: `.github/workflows/e2e.yml` on
+  `workflow_dispatch`, weekday 06:00 UTC cron, and PRs labelled `e2e` only.
 
 ### Running the exporter end-to-end (requires a Crossplane cluster)
 
 The binary **exits at startup** with `no XR GVRs discovered from XRDs` unless it
-can reach a cluster that has Crossplane XRDs installed. The `README`/`Makefile`
-`make dev` path uses the external `kindplane` CLI, which is **not installed
-here**. Reproduce an equivalent local cluster manually instead:
+can reach a cluster with Crossplane XRDs. `make dev` uses external `kindplane`,
+which is **not installed here**. Manual equivalent:
 
 1. Docker is not running by default. Docker 29 in this VM needs
    `fuse-overlayfs`, `iptables-legacy`, and the `containerd-snapshotter` feature
    **disabled** (`/etc/docker/daemon.json`), then start `dockerd` in the
-   background. `kind`/`kubectl`/`helm` must also be installed. These are heavy
-   E2E-only dependencies and are deliberately **not** in the update script.
-2. `kind` runs its containers via Docker as **root**, so create the cluster with
-   `sudo kind create cluster`, then export a readable kubeconfig:
+   background. Install `kind`/`kubectl`/`helm` for e2e only (not in the update
+   script).
+2. `kind` runs via Docker as **root**: `sudo kind create cluster`, then
    `sudo kind get kubeconfig --name <cluster> > /tmp/kubeconfig` and
    `export KUBECONFIG=/tmp/kubeconfig`.
 3. Install **Crossplane v2** (chart `crossplane-stable/crossplane`, e.g.
-   `2.0.x`). v2 is required: the exporter discovers both `apiextensions.crossplane.io`
-   `v1` **and** `v2` CompositeResourceDefinitions plus `v1alpha1`
-   ManagedResourceDefinitions, and those CRDs only exist on Crossplane 2.x.
-4. Apply the samples in `hack/samples/`. `make samples-apply` waits for
-   `function-patch-and-transform` to become `Healthy`, which pulls an image from
-   `xpkg.upbound.io` and **may time out** — that is not fatal for the exporter.
-   The XRDs still become `Established` and claims/XRs are counted regardless of
-   composition readiness, so you can apply `hack/samples/claims.yaml` directly.
-5. Run the exporter against the cluster with annotation keys matching the
-   samples:
+   `2.0.x`) — required for v1+v2 XRDs and `v1alpha1` MRDs.
+4. Apply `hack/samples/`. `make samples-apply` may time out waiting on
+   `function-patch-and-transform` from `xpkg.upbound.io` — non-fatal; XRDs still
+   establish. You can apply `hack/samples/claims.yaml` directly.
+5. Run with sample annotation keys:
    `KUBECONFIG=/tmp/kubeconfig CREATOR_ANNOTATION_KEY=xptracker.dev/created-by TEAM_ANNOTATION_KEY=xptracker.dev/team POLL_INTERVAL_SECONDS=10 ./bin/xp-tracker`
-   Then `curl localhost:8080/metrics` (series prefixed `crossplane_` and
-   `xp_tracker_store_`).
-6. `make e2e` is the kindplane-free equivalent of the CI job: one-node kind,
-   Helm-install Crossplane chart `2.0.2`, install `provider-nop` (pinned in
-   `hack/e2e/versions.env`), apply `hack/samples/` (including
-   `v2-namespaced.yaml` and XR-linked `ClusterNopResource`s), run the exporter,
-   then `hack/e2e/assert-metrics.sh` (claims, XRs, and `crossplane_mr_total`).
-   Function/provider `Healthy` waits may time out on `xpkg.upbound.io` pulls;
-   that is non-fatal — e2e falls back to a sample Active MRD + CRD when the
-   provider package does not establish, and applies XR-linked MRs without
-   requiring composition readiness. PRs need the `e2e` label to run this in
-   GitHub Actions.
+   then `curl localhost:8080/metrics`.
+6. `make e2e` is the kindplane-free CI path (Crossplane `2.0.2`, `provider-nop`
+   from `hack/e2e/versions.env`, samples, `hack/e2e/assert-metrics.sh`).
+   Function/provider Healthy waits may time out — non-fatal; e2e falls back to
+   sample Active MRD + CRD. Label PRs `e2e` to run in GitHub Actions.
 
-GVRs are auto-discovered; `CLAIM_GVRS`/`XR_GVRS` env vars are deprecated additive
-merges with discovery (deduplicated). All configuration is via environment
-variables — see `deploy/base/configmap.yaml` and the `README` for the full list.
+All configuration is via environment variables — see
+`deploy/base/configmap.yaml` and the `README`.
