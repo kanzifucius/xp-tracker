@@ -32,8 +32,6 @@ var (
 var warnDeprecatedGVRsOnce sync.Once
 
 func main() {
-	// Resolve LOG_LEVEL before constructing the handler so early startup
-	// messages honour the configured verbosity.
 	logLevelRaw := os.Getenv("LOG_LEVEL")
 	if logLevelRaw == "" {
 		logLevelRaw = "info"
@@ -68,11 +66,9 @@ func run() error {
 		return fmt.Errorf("load configuration: %w", err)
 	}
 
-	// Set up context with signal-based cancellation.
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	// Create Kubernetes dynamic client.
 	client, err := kube.NewDynamicClient()
 	if err != nil {
 		return fmt.Errorf("create Kubernetes client: %w", err)
@@ -98,7 +94,6 @@ func run() error {
 		"store_backend", cfg.StoreBackend,
 	)
 
-	// Initialise the store based on STORE_BACKEND.
 	mem := store.New()
 	var s store.Store = mem
 
@@ -119,7 +114,6 @@ func run() error {
 		s = s3s
 	}
 
-	// Start the HTTP metrics server.
 	mrXRParent := cfg.MRXRParentLabels
 	xrParent := cfg.XRParentLabels
 	mrOwnerXR := cfg.MROwnerXRLabels
@@ -145,23 +139,18 @@ func run() error {
 		}
 	}()
 
-	// Start the polling loop.
 	poller := kube.NewPoller(client, cfg, s)
 	go func() {
 		slog.Info("starting poller")
 		poller.Run(ctx)
 	}()
 
-	// Periodic XRD/MRD re-discovery so new types appear without a restart.
 	if cfg.DiscoveryIntervalSeconds > 0 {
 		go runDiscoveryRefresh(ctx, client, cfg)
 	} else {
 		slog.Info("periodic GVR re-discovery disabled", "discovery_interval_seconds", 0)
 	}
 
-	// Mark the server as ready only after the first poll cycle completes
-	// (even if some GVR polls errored). This avoids the previous fixed sleep
-	// that could race ahead of a slow first cycle.
 	go func() {
 		select {
 		case <-poller.FirstPollDone():
@@ -173,7 +162,6 @@ func run() error {
 
 	slog.Info("exporter running", "metrics_addr", cfg.MetricsAddr)
 
-	// Block until context is cancelled.
 	<-ctx.Done()
 	slog.Info("shutdown complete")
 	return nil
@@ -262,41 +250,14 @@ func applyDiscoveredGVRs(ctx context.Context, client dynamic.Interface, cfg *con
 		xrScopes = make(map[string]config.ResourceScope)
 	}
 
-	// Merge env overrides with freshly discovered sets (additive, deduplicated).
-	// Env slices are immutable after Load so re-discovery does not accumulate
-	// previously discovered GVRs that have since been removed from the cluster.
-	cfg.ReplaceInventory(config.DiscoveredInventory{
-		ClaimGVRs:       mergeGVRs(claimGVRs, cfg.EnvClaimGVRs),
-		XRGVRs:          mergeGVRs(xrGVRs, cfg.EnvXRGVRs),
-		MRGVRs:          mergeGVRs(mrGVRs, cfg.EnvMRGVRs),
+	cfg.ApplyDiscoveredInventory(config.DiscoveredInventory{
+		ClaimGVRs:       claimGVRs,
+		XRGVRs:          xrGVRs,
+		MRGVRs:          mrGVRs,
 		XRGVRSScopes:    xrScopes,
 		MRGVRSScopes:    mrScopes,
 		MRProviderNames: providerNames,
 	})
 
 	return nil
-}
-
-// mergeGVRs returns discovered GVRs plus any extras not already present
-// (deduplicated by group/version/resource).
-func mergeGVRs(discovered, extra []schema.GroupVersionResource) []schema.GroupVersionResource {
-	seen := make(map[string]struct{}, len(discovered)+len(extra))
-	merged := make([]schema.GroupVersionResource, 0, len(discovered)+len(extra))
-	for _, gvr := range discovered {
-		key := gvr.Group + "/" + gvr.Version + "/" + gvr.Resource
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		merged = append(merged, gvr)
-	}
-	for _, gvr := range extra {
-		key := gvr.Group + "/" + gvr.Version + "/" + gvr.Resource
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		merged = append(merged, gvr)
-	}
-	return merged
 }
