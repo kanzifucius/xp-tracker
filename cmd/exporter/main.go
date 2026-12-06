@@ -159,9 +159,6 @@ func run() error {
 		slog.Info("periodic GVR re-discovery disabled", "discovery_interval_seconds", 0)
 	}
 
-	// Mark the server as ready only after the first poll cycle completes
-	// (even if some GVR polls errored). This avoids the previous fixed sleep
-	// that could race ahead of a slow first cycle.
 	go func() {
 		select {
 		case <-poller.FirstPollDone():
