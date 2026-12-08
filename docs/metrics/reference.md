@@ -1,6 +1,6 @@
 # Metrics Reference
 
-xp-tracker exposes twenty-one Prometheus **gauge** metrics for Crossplane resources (claims, XRs, MRs, and packages), plus twelve **self-monitoring** metrics for operational visibility.
+xp-tracker exposes twenty-one Prometheus **gauge** metrics for Crossplane resources (claims, XRs, MRs, and packages), plus thirteen **self-monitoring** metrics for operational visibility.
 
 ## Claim metrics
 
@@ -248,6 +248,23 @@ xp-tracker exposes operational metrics about itself under the `xp_tracker_` pref
 Histogram tracking the duration of each poll cycle (all GVRs combined).
 
 **Default buckets:** 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60 seconds.
+
+### `xp_tracker_poll_stage_duration_seconds`
+
+Histogram tracking wall time for stages within a poll cycle, partitioned by `stage`:
+
+| Stage | What it measures |
+|---|---|
+| `xr` | Concurrent XR GVR Lists |
+| `claim` | Concurrent claim GVR Lists |
+| `mr` | Concurrent MR GVR Lists |
+| `package` | Provider / Configuration / Function Lists |
+| `enrich` | In-memory claim/XR/MR relationship enrichment |
+| `persist` | S3 snapshot persist (only when `STORE_BACKEND=s3` and the cycle had no List errors) |
+
+Use this to see whether List fan-out or enrichment dominates on large fleets. Tune `MR_POLL_CONCURRENCY` / `XR_POLL_CONCURRENCY` when `mr` or `xr` stages dominate.
+
+**Default buckets:** Prometheus defaults (same as `xp_tracker_poll_duration_seconds`).
 
 ### `xp_tracker_poll_errors_total`
 

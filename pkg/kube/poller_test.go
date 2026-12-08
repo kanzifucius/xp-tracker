@@ -351,9 +351,51 @@ func TestPoller_StaleRemoval(t *testing.T) {
 	}
 }
 
+func TestPoller_PollXRsConcurrent(t *testing.T) {
+	const n = 30 // more than DefaultXRPollConcurrency (20) to test queuing
+
+	gvrMap := map[schema.GroupVersionResource]string{}
+	xrGVRs := make([]schema.GroupVersionResource, n)
+	objects := make([]runtime.Object, 0, n)
+
+	for i := range n {
+		gvr := schema.GroupVersionResource{
+			Group:    fmt.Sprintf("platform-%d.example.org", i),
+			Version:  "v1alpha1",
+			Resource: "xapps",
+		}
+		xrGVRs[i] = gvr
+		gvrMap[gvr] = fmt.Sprintf("XApp%dList", i)
+		objects = append(objects, &unstructured.Unstructured{
+			Object: map[string]interface{}{
+				"apiVersion": gvr.Group + "/" + gvr.Version,
+				"kind":       "XApp",
+				"metadata": map[string]interface{}{
+					"name": fmt.Sprintf("xr-%d", i),
+				},
+			},
+		})
+	}
+
+	client := newFakeClient(gvrMap, objects...)
+	cfg := &config.Config{
+		XRGVRs:              xrGVRs,
+		CompositionLabelKey: "crossplane.io/composition-name",
+		XRPollConcurrency:   5,
+		PollIntervalSeconds: 30,
+	}
+	s := store.New()
+	poller := NewPoller(client, cfg, s)
+	poller.poll(context.Background())
+
+	if got := s.XRCount(); got != n {
+		t.Fatalf("expected %d XRs, got %d", n, got)
+	}
+}
+
 func TestPoller_PollMRsConcurrent(t *testing.T) {
 	// Build N MR GVRs to exercise the concurrent fan-out path.
-	const n = 30 // more than mrPollConcurrency (20) to test queuing
+	const n = 30 // more than DefaultMRPollConcurrency (20) to test queuing
 
 	claimGVR := schema.GroupVersionResource{Group: "g", Version: "v1", Resource: "things"}
 	xrGVR := schema.GroupVersionResource{Group: "g", Version: "v1", Resource: "xthings"}

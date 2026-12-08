@@ -117,6 +117,17 @@ type Config struct {
 	// PollIntervalSeconds is the number of seconds between polling cycles.
 	PollIntervalSeconds int
 
+	// MRPollConcurrency is the max in-flight MR GVR List workers per poll
+	// cycle. Must be >= 1 and <= client burst (see pkg/kube/ratelimit.go).
+	MRPollConcurrency int
+
+	// XRPollConcurrency is the max in-flight XR and claim GVR List workers
+	// per poll cycle. Must be >= 1 and <= client burst.
+	XRPollConcurrency int
+
+	// ListPageSize is the Kubernetes List Limit used for inventory pagination.
+	ListPageSize int
+
 	// DiscoveryIntervalSeconds is the number of seconds between XRD/MRD
 	// re-discovery cycles. Zero disables periodic re-discovery (startup
 	// discovery still runs once).
@@ -168,12 +179,17 @@ const (
 	defaultCompositionLabelKey = "crossplane.io/composition-name"
 	defaultCompositeLabelKey   = "crossplane.io/composite"
 	defaultPollInterval        = 30
-	defaultDiscoveryInterval   = 300
-	defaultMetricsAddr         = ":8080"
-	defaultLogLevel            = "info"
-	defaultStoreBackend        = "memory"
-	defaultS3KeyPrefix         = "xp-tracker"
-	defaultS3Region            = "us-east-1"
+	// Keep in sync with pkg/kube/ratelimit.go defaults (enforced by
+	// TestConfigDefaultsMatchRatelimitDefaults).
+	defaultMRPollConcurrency = 20
+	defaultXRPollConcurrency = 20
+	defaultListPageSize      = 500
+	defaultDiscoveryInterval = 300
+	defaultMetricsAddr       = ":8080"
+	defaultLogLevel          = "info"
+	defaultStoreBackend      = "memory"
+	defaultS3KeyPrefix       = "xp-tracker"
+	defaultS3Region          = "us-east-1"
 )
 
 // Load reads configuration from environment variables and returns a validated Config.
@@ -190,6 +206,9 @@ func Load() (*Config, error) {
 		ConditionMessageInfo:          false,
 		ResourceIdentityLabels:        false,
 		PollIntervalSeconds:           defaultPollInterval,
+		MRPollConcurrency:             defaultMRPollConcurrency,
+		XRPollConcurrency:             defaultXRPollConcurrency,
+		ListPageSize:                  defaultListPageSize,
 		DiscoveryIntervalSeconds:      defaultDiscoveryInterval,
 		MetricsAddr:                   defaultMetricsAddr,
 		LogLevel:                      slog.LevelInfo,
@@ -336,6 +355,33 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("POLL_INTERVAL_SECONDS must be a positive integer, got %q", v)
 		}
 		cfg.PollIntervalSeconds = n
+	}
+
+	// Optional: MR_POLL_CONCURRENCY (bounded by client burst at startup)
+	if v := os.Getenv("MR_POLL_CONCURRENCY"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return nil, fmt.Errorf("MR_POLL_CONCURRENCY must be a positive integer, got %q", v)
+		}
+		cfg.MRPollConcurrency = n
+	}
+
+	// Optional: XR_POLL_CONCURRENCY — also used for claim GVR fan-out
+	if v := os.Getenv("XR_POLL_CONCURRENCY"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return nil, fmt.Errorf("XR_POLL_CONCURRENCY must be a positive integer, got %q", v)
+		}
+		cfg.XRPollConcurrency = n
+	}
+
+	// Optional: LIST_PAGE_SIZE
+	if v := os.Getenv("LIST_PAGE_SIZE"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return nil, fmt.Errorf("LIST_PAGE_SIZE must be a positive integer, got %q", v)
+		}
+		cfg.ListPageSize = n
 	}
 
 	// Optional: DISCOVERY_INTERVAL_SECONDS (0 disables periodic re-discovery)

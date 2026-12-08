@@ -23,6 +23,9 @@ All xp-tracker configuration is via environment variables. There are no config f
 | `RESOURCE_IDENTITY_LABELS` | No | `false` | When true (and a helper above is on), add `uid` / `composition_revision` labels on those helper metrics |
 | `MR_GVRS` | No | `""` | Additional MR GVRs to poll (`group/version/resource`), merged with MRD discovery |
 | `POLL_INTERVAL_SECONDS` | No | `30` | Seconds between polling cycles |
+| `MR_POLL_CONCURRENCY` | No | `20` | Max in-flight MR GVR List workers per poll cycle (must be ≤ client burst, 200) |
+| `XR_POLL_CONCURRENCY` | No | `20` | Max in-flight XR and claim GVR List workers per poll cycle (must be ≤ client burst, 200) |
+| `LIST_PAGE_SIZE` | No | `500` | Kubernetes List `limit` for claim/XR/MR/package inventory pagination |
 | `DISCOVERY_INTERVAL_SECONDS` | No | `300` | Seconds between XRD/MRD re-discovery cycles. `0` disables periodic re-discovery (startup discovery still runs once) |
 | `METRICS_ADDR` | No | `:8080` | Listen address for the HTTP metrics server |
 | `LOG_LEVEL` | No | `info` | Structured log level: `debug`, `info`, `warn`, or `error` |

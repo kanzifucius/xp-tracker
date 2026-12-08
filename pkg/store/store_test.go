@@ -83,6 +83,41 @@ func TestReplaceClaims_DifferentGVRs(t *testing.T) {
 	}
 }
 
+func TestReplaceClaims_SameNameAcrossGVRs(t *testing.T) {
+	s := New()
+
+	// Distinct claim kinds can share namespace/name; GVR-aware keys must keep both.
+	s.ReplaceClaims("g1/v1/apps", []ClaimInfo{
+		{GVR: "g1/v1/apps", Group: "g1", Kind: "App", Namespace: "team-a", Name: "app", Ready: true},
+	})
+	s.ReplaceClaims("g1/v1/databases", []ClaimInfo{
+		{GVR: "g1/v1/databases", Group: "g1", Kind: "Database", Namespace: "team-a", Name: "app", Ready: false},
+	})
+
+	if s.ClaimCount() != 2 {
+		t.Fatalf("expected 2 claims with identical namespace/name across GVRs, got %d", s.ClaimCount())
+	}
+
+	kinds := map[string]bool{}
+	for _, c := range s.SnapshotClaims() {
+		kinds[c.Kind] = true
+		if c.Namespace != "team-a" || c.Name != "app" {
+			t.Fatalf("unexpected claim identity: %+v", c)
+		}
+	}
+	if !kinds["App"] || !kinds["Database"] {
+		t.Fatalf("expected both App and Database claims, got %v", kinds)
+	}
+
+	s.ReplaceClaims("g1/v1/apps", nil)
+	if s.ClaimCount() != 1 {
+		t.Fatalf("expected 1 claim after clearing apps GVR, got %d", s.ClaimCount())
+	}
+	if got := s.SnapshotClaims()[0].Kind; got != "Database" {
+		t.Fatalf("expected Database to remain, got %s", got)
+	}
+}
+
 func TestReplaceXRs(t *testing.T) {
 	s := New()
 

@@ -89,43 +89,48 @@ func (p *Poller) poll(ctx context.Context) {
 	var hadErrors bool
 
 	// Poll XRs first so composition and claim linkage are available for enrichment.
-	for _, gvr := range targets.XRGVRs {
-		if err := p.pollXRs(ctx, gvr); err != nil {
-			hadErrors = true
-			metrics.PollErrors.WithLabelValues(GVRString(gvr)).Inc()
-		}
+	// Fan-out across XR GVRs (bounded); enrichment still runs after all Replace*.
+	stageStart := time.Now()
+	if p.pollGVRsConcurrent(ctx, targets.XRGVRs, p.xrConcurrency(), p.pollXRs) {
+		hadErrors = true
 	}
+	metrics.PollStageDuration.WithLabelValues(metrics.PollStageXR).Observe(time.Since(stageStart).Seconds())
 
-	for _, gvr := range targets.ClaimGVRs {
-		if err := p.pollClaims(ctx, gvr); err != nil {
-			hadErrors = true
-			metrics.PollErrors.WithLabelValues(GVRString(gvr)).Inc()
-		}
+	stageStart = time.Now()
+	if p.pollGVRsConcurrent(ctx, targets.ClaimGVRs, p.xrConcurrency(), p.pollClaims) {
+		hadErrors = true
 	}
+	metrics.PollStageDuration.WithLabelValues(metrics.PollStageClaim).Observe(time.Since(stageStart).Seconds())
 
 	// MR polling is fan-out: there can be 1000+ GVRs (one per provider resource
 	// type). Sequential listing would take minutes; a bounded worker pool keeps
 	// it to seconds without flooding the API server.
-	if mrErrors := p.pollMRsConcurrent(ctx, targets.MRGVRs); mrErrors {
+	stageStart = time.Now()
+	if p.pollGVRsConcurrent(ctx, targets.MRGVRs, p.mrConcurrency(), p.pollMRs) {
 		hadErrors = true
 	}
+	metrics.PollStageDuration.WithLabelValues(metrics.PollStageMR).Observe(time.Since(stageStart).Seconds())
 
 	// Package inventory is a small fixed set (Providers, Configurations,
 	// Functions). Revisions are never listed.
+	stageStart = time.Now()
 	for _, gvr := range packageGVRs {
 		if err := p.pollPackages(ctx, gvr); err != nil {
 			hadErrors = true
 			metrics.PollErrors.WithLabelValues(GVRString(gvr)).Inc()
 		}
 	}
+	metrics.PollStageDuration.WithLabelValues(metrics.PollStagePackage).Observe(time.Since(stageStart).Seconds())
 
 	// Enrich legacy claims from XRs, legacy XRs from claims, XR parents from
 	// ownerReferences against inventory, and MRs from XRs.
+	stageStart = time.Now()
 	p.store.EnrichClaimCompositions()
 	p.store.EnrichXRClaims()
 	p.store.EnrichXRParents()
 	p.store.EnrichMRClaims()
 	p.store.EnrichMROwners()
+	metrics.PollStageDuration.WithLabelValues(metrics.PollStageEnrich).Observe(time.Since(stageStart).Seconds())
 
 	// Only persist if the entire cycle succeeded. Persisting a partial
 	// snapshot could overwrite a valid one with incomplete data.
@@ -138,6 +143,9 @@ func (p *Poller) poll(ctx context.Context) {
 		} else {
 			metrics.S3PersistDuration.Observe(time.Since(persistStart).Seconds())
 		}
+		// Record stage duration for both success and failure so slow failed
+		// persists still show up in xp_tracker_poll_stage_duration_seconds.
+		metrics.PollStageDuration.WithLabelValues(metrics.PollStagePersist).Observe(time.Since(persistStart).Seconds())
 	}
 
 	// Update self-monitoring gauges.
@@ -242,22 +250,31 @@ func (p *Poller) pollXRs(ctx context.Context, gvr schema.GroupVersionResource) e
 	return nil
 }
 
-// pollMRsConcurrent fans out MR polling across the given GVRs using a
-// bounded worker pool. It returns true if any GVR produced an error.
-func (p *Poller) pollMRsConcurrent(ctx context.Context, mrGVRs []schema.GroupVersionResource) (hadErrors bool) {
-	if len(mrGVRs) == 0 {
+// pollGVRsConcurrent fans out per-GVR polling across a bounded worker pool.
+// It returns true if any GVR produced an error. Individual errors do not
+// cancel siblings — every GVR is attempted each cycle.
+func (p *Poller) pollGVRsConcurrent(
+	ctx context.Context,
+	gvrs []schema.GroupVersionResource,
+	concurrency int,
+	pollOne func(context.Context, schema.GroupVersionResource) error,
+) (hadErrors bool) {
+	if len(gvrs) == 0 {
 		return false
+	}
+	if concurrency < 1 {
+		concurrency = 1
 	}
 
 	var errCount atomic.Int64
 
 	g, ctx := errgroup.WithContext(ctx)
-	g.SetLimit(mrPollConcurrency)
+	g.SetLimit(concurrency)
 
-	for _, gvr := range mrGVRs {
+	for _, gvr := range gvrs {
 		gvr := gvr // capture loop variable (pre-Go 1.22)
 		g.Go(func() error {
-			if err := p.pollMRs(ctx, gvr); err != nil {
+			if err := pollOne(ctx, gvr); err != nil {
 				errCount.Add(1)
 				metrics.PollErrors.WithLabelValues(GVRString(gvr)).Inc()
 			}
@@ -270,6 +287,27 @@ func (p *Poller) pollMRsConcurrent(ctx context.Context, mrGVRs []schema.GroupVer
 	// g.Wait() cannot error (we never return non-nil above).
 	_ = g.Wait()
 	return errCount.Load() > 0
+}
+
+func (p *Poller) mrConcurrency() int {
+	if p.cfg != nil && p.cfg.MRPollConcurrency > 0 {
+		return p.cfg.MRPollConcurrency
+	}
+	return DefaultMRPollConcurrency
+}
+
+func (p *Poller) xrConcurrency() int {
+	if p.cfg != nil && p.cfg.XRPollConcurrency > 0 {
+		return p.cfg.XRPollConcurrency
+	}
+	return DefaultXRPollConcurrency
+}
+
+func (p *Poller) listPageSize() int64 {
+	if p.cfg != nil && p.cfg.ListPageSize > 0 {
+		return int64(p.cfg.ListPageSize)
+	}
+	return int64(DefaultListPageSize)
 }
 
 // pollMRs lists claim-linked MRs for a given GVR and updates the store.
@@ -325,7 +363,7 @@ func (p *Poller) listMRs(ctx context.Context, gvr schema.GroupVersionResource, n
 	var continueToken string
 	for {
 		opts := metav1.ListOptions{
-			Limit:         500,
+			Limit:         p.listPageSize(),
 			Continue:      continueToken,
 			LabelSelector: labelSelector,
 		}
@@ -365,7 +403,7 @@ func (p *Poller) listClaims(ctx context.Context, gvr schema.GroupVersionResource
 	var continueToken string
 	for {
 		opts := metav1.ListOptions{
-			Limit:    500,
+			Limit:    p.listPageSize(),
 			Continue: continueToken,
 		}
 		list, err := ri.List(ctx, opts)
@@ -413,7 +451,7 @@ func (p *Poller) listPackages(ctx context.Context, gvr schema.GroupVersionResour
 	var continueToken string
 	for {
 		opts := metav1.ListOptions{
-			Limit:    500,
+			Limit:    p.listPageSize(),
 			Continue: continueToken,
 		}
 		list, err := ri.List(ctx, opts)
@@ -447,7 +485,7 @@ func (p *Poller) listXRs(ctx context.Context, gvr schema.GroupVersionResource, n
 	var continueToken string
 	for {
 		opts := metav1.ListOptions{
-			Limit:    500,
+			Limit:    p.listPageSize(),
 			Continue: continueToken,
 		}
 		list, err := ri.List(ctx, opts)

@@ -16,6 +16,14 @@ var (
 		Buckets: prometheus.DefBuckets,
 	})
 
+	// PollStageDuration tracks per-stage wall time within a poll cycle
+	// (xr/claim/mr list fan-out, packages, enrich, persist).
+	PollStageDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "xp_tracker_poll_stage_duration_seconds",
+		Help:    "Duration of a poll cycle stage in seconds, partitioned by stage.",
+		Buckets: prometheus.DefBuckets,
+	}, []string{"stage"})
+
 	// PollErrors counts polling errors per GVR.
 	PollErrors = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "xp_tracker_poll_errors_total",
@@ -103,6 +111,17 @@ const (
 	DiscoveryResultError   = "error"
 )
 
+// Known stage label values for PollStageDuration. Pre-initialised at
+// registration so the series exist at 0 before the first poll.
+const (
+	PollStageXR      = "xr"
+	PollStageClaim   = "claim"
+	PollStageMR      = "mr"
+	PollStagePackage = "package"
+	PollStageEnrich  = "enrich"
+	PollStagePersist = "persist"
+)
+
 // Known reason label values for MRDDiscoverySkipped. Pre-initialised at
 // registration so the series exists at 0 and alerts on > 0 work immediately.
 const (
@@ -128,6 +147,7 @@ const (
 func RegisterSelfMetrics(reg prometheus.Registerer) {
 	reg.MustRegister(
 		PollDuration,
+		PollStageDuration,
 		PollErrors,
 		LastSuccessfulPollTimestamp,
 		StoreClaims,
@@ -140,6 +160,17 @@ func RegisterSelfMetrics(reg prometheus.Registerer) {
 		DiscoveryRuns,
 		DiscoveryDuration,
 	)
+
+	for _, stage := range []string{
+		PollStageXR,
+		PollStageClaim,
+		PollStageMR,
+		PollStagePackage,
+		PollStageEnrich,
+		PollStagePersist,
+	} {
+		PollStageDuration.WithLabelValues(stage)
+	}
 
 	// Pre-create the known reason series at 0.
 	for _, reason := range []string{

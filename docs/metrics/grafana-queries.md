@@ -261,6 +261,10 @@ sum by (group, kind, namespace, name, reason, message)(
 
 ```promql
 rate(xp_tracker_poll_duration_seconds_sum[5m]) / rate(xp_tracker_poll_duration_seconds_count[5m])
+
+# Per-stage average (which phase dominates on large fleets)
+sum by (stage) (rate(xp_tracker_poll_stage_duration_seconds_sum[5m]))
+  / sum by (stage) (rate(xp_tracker_poll_stage_duration_seconds_count[5m]))
 ```
 
 ### Store size

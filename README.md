@@ -191,6 +191,9 @@ Environment variables are still used for namespace filtering, annotation/label k
 | `RESOURCE_IDENTITY_LABELS` | no | `false` | Add `uid` / `composition_revision` on helper metrics when helpers are enabled |
 | `MR_GVRS` | no | `""` | Additional MR GVRs merged with MRD discovery |
 | `POLL_INTERVAL_SECONDS` | no | `30` | Seconds between polling cycles |
+| `MR_POLL_CONCURRENCY` | no | `20` | Max in-flight MR GVR List workers (≤ client burst 200) |
+| `XR_POLL_CONCURRENCY` | no | `20` | Max in-flight XR/claim GVR List workers (≤ client burst 200) |
+| `LIST_PAGE_SIZE` | no | `500` | Kubernetes List page size for inventory polls |
 | `DISCOVERY_INTERVAL_SECONDS` | no | `300` | Seconds between XRD/MRD re-discovery cycles; `0` disables periodic re-discovery |
 | `METRICS_ADDR` | no | `:8080` | Listen address for HTTP metrics |
 | `LOG_LEVEL` | no | `info` | Structured log level: `debug`, `info`, `warn`, or `error` |
@@ -759,6 +762,7 @@ xp-tracker also exposes metrics about its own operation under the `xp_tracker_` 
 | Metric | Type | Description |
 |---|---|---|
 | `xp_tracker_poll_duration_seconds` | Histogram | Duration of each poll cycle |
+| `xp_tracker_poll_stage_duration_seconds` | Histogram | Duration of poll stages (`xr`, `claim`, `mr`, `package`, `enrich`, `persist`) |
 | `xp_tracker_poll_errors_total` | Counter | Total number of per-GVR poll errors |
 | `xp_tracker_last_successful_poll_timestamp_seconds` | Gauge | Unix timestamp of the last poll cycle with no GVR errors |
 | `xp_tracker_store_claims` | Gauge | Current number of claims in the store |
