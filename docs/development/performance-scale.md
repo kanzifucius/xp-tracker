@@ -55,7 +55,7 @@ Relevant code:
 
 - **MR List fan-out** with a bounded worker pool (sequential MR listing would take minutes with 1000+ GVRs).
 - **Composite label selector** on MR lists (`COMPOSITE_LABEL_KEY`, default `crossplane.io/composite`) so unlinked provider objects are not inventoried.
-- **Server-side pagination** (`Limit: 500`) on all lists.
+- **Server-side pagination** (`Limit: 500`) on all inventory poll lists (claims/XRs/MRs/packages). XRD and MRD discovery use unpaginated `ListOptions` and are an exception.
 - **Composition is not a Prometheus inventory label** (enforced by tests).
 - **Opt-in** high-cardinality helpers (`XR_CHILD_INFO_METRIC`, `MR_OWNER_INFO_METRIC`, `CONDITION_MESSAGE_INFO`, `RESOURCE_IDENTITY_LABELS`, transition timestamps). Docs already discourage `MR_OWNER_INFO_METRIC` around ~1200+ MRs.
 - **Namespace scope** (`KUBE_NAMESPACE_SCOPE`) for namespaced claims/XRs/MRs.
