@@ -111,6 +111,15 @@ func TestLoad_Defaults(t *testing.T) {
 	if cfg.PollIntervalSeconds != 30 {
 		t.Errorf("expected default poll interval 30, got %d", cfg.PollIntervalSeconds)
 	}
+	if cfg.MRPollConcurrency != 20 {
+		t.Errorf("expected default MR poll concurrency 20, got %d", cfg.MRPollConcurrency)
+	}
+	if cfg.XRPollConcurrency != 20 {
+		t.Errorf("expected default XR poll concurrency 20, got %d", cfg.XRPollConcurrency)
+	}
+	if cfg.ListPageSize != 500 {
+		t.Errorf("expected default list page size 500, got %d", cfg.ListPageSize)
+	}
 	if cfg.DiscoveryIntervalSeconds != 300 {
 		t.Errorf("expected default discovery interval 300, got %d", cfg.DiscoveryIntervalSeconds)
 	}
@@ -146,6 +155,9 @@ func TestLoad_AllOptions(t *testing.T) {
 		"MR_XR_PARENT_LABELS":        "false",
 		"XR_PARENT_LABELS":           "false",
 		"POLL_INTERVAL_SECONDS":      "15",
+		"MR_POLL_CONCURRENCY":        "40",
+		"XR_POLL_CONCURRENCY":        "10",
+		"LIST_PAGE_SIZE":             "250",
 		"DISCOVERY_INTERVAL_SECONDS": "60",
 		"METRICS_ADDR":               ":9090",
 		"LOG_LEVEL":                  "debug",
@@ -176,6 +188,15 @@ func TestLoad_AllOptions(t *testing.T) {
 	}
 	if cfg.PollIntervalSeconds != 15 {
 		t.Errorf("unexpected poll interval: %d", cfg.PollIntervalSeconds)
+	}
+	if cfg.MRPollConcurrency != 40 {
+		t.Errorf("unexpected MR poll concurrency: %d", cfg.MRPollConcurrency)
+	}
+	if cfg.XRPollConcurrency != 10 {
+		t.Errorf("unexpected XR poll concurrency: %d", cfg.XRPollConcurrency)
+	}
+	if cfg.ListPageSize != 250 {
+		t.Errorf("unexpected list page size: %d", cfg.ListPageSize)
 	}
 	if cfg.DiscoveryIntervalSeconds != 60 {
 		t.Errorf("unexpected discovery interval: %d", cfg.DiscoveryIntervalSeconds)
@@ -448,6 +469,29 @@ func TestLoad_InvalidPollInterval(t *testing.T) {
 	}
 }
 
+func TestLoad_InvalidPollConcurrency(t *testing.T) {
+	setEnvs(t, map[string]string{
+		"MR_POLL_CONCURRENCY": "0",
+	})
+	if _, err := Load(); err == nil {
+		t.Error("expected error for zero MR_POLL_CONCURRENCY")
+	}
+
+	setEnvs(t, map[string]string{
+		"XR_POLL_CONCURRENCY": "nope",
+	})
+	if _, err := Load(); err == nil {
+		t.Error("expected error for invalid XR_POLL_CONCURRENCY")
+	}
+
+	setEnvs(t, map[string]string{
+		"LIST_PAGE_SIZE": "-1",
+	})
+	if _, err := Load(); err == nil {
+		t.Error("expected error for invalid LIST_PAGE_SIZE")
+	}
+}
+
 func TestLoad_ZeroPollInterval(t *testing.T) {
 	setEnvs(t, map[string]string{
 		"CLAIM_GVRS":            "platform.example.org/v1alpha1/postgresqlinstances",
@@ -559,7 +603,8 @@ func setEnvs(t *testing.T, envs map[string]string) {
 		"MR_OWNER_XR_LABELS",
 		"XR_CHILD_INFO_METRIC", "MR_OWNER_INFO_METRIC",
 		"CONDITION_TRANSITION_TIMESTAMPS", "CONDITION_MESSAGE_INFO", "RESOURCE_IDENTITY_LABELS",
-		"POLL_INTERVAL_SECONDS", "DISCOVERY_INTERVAL_SECONDS", "METRICS_ADDR",
+		"POLL_INTERVAL_SECONDS", "MR_POLL_CONCURRENCY", "XR_POLL_CONCURRENCY", "LIST_PAGE_SIZE",
+		"DISCOVERY_INTERVAL_SECONDS", "METRICS_ADDR",
 		"LOG_LEVEL",
 		"STORE_BACKEND", "S3_BUCKET", "S3_KEY_PREFIX", "S3_REGION", "S3_ENDPOINT",
 	}

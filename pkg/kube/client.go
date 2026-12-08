@@ -40,8 +40,8 @@ func NewDynamicClient() (dynamic.Interface, error) {
 }
 
 // applyClientLimits raises the default client-side rate limits (5 QPS / 10
-// burst) so the MR poll worker pool has headroom. Values live in ratelimit.go.
+// burst) so the poll worker pools have headroom. Values live in ratelimit.go.
 func applyClientLimits(cfg *rest.Config) {
-	cfg.QPS = clientQPS
-	cfg.Burst = clientBurst
+	cfg.QPS = ClientQPS
+	cfg.Burst = ClientBurst
 }

@@ -1,43 +1,57 @@
 package kube
 
 import (
-	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/kanzifucius/xp-tracker/pkg/config"
 )
 
-func TestMRPollConcurrencyFitsClientBurst(t *testing.T) {
+func TestDefaultPollConcurrencyFitsClientBurst(t *testing.T) {
 	t.Parallel()
 
-	if err := assertMRPollFitsBurst(mrPollConcurrency, clientBurst, clientQPS); err != nil {
+	if err := ValidatePollConcurrency(DefaultMRPollConcurrency, DefaultXRPollConcurrency); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestMRPollConcurrencyFitsClientBurst_CatchesOversizedPool(t *testing.T) {
+func TestValidatePollConcurrency_CatchesOversizedPool(t *testing.T) {
 	t.Parallel()
 
-	err := assertMRPollFitsBurst(500, 200, 100)
+	err := ValidatePollConcurrency(500, DefaultXRPollConcurrency)
 	if err == nil {
-		t.Fatal("expected failure when mrPollConcurrency exceeds clientBurst")
+		t.Fatal("expected failure when MR_POLL_CONCURRENCY exceeds clientBurst")
 	}
-	if !strings.Contains(err.Error(), "mrPollConcurrency") || !strings.Contains(err.Error(), "clientBurst") {
-		t.Fatalf("error should name mrPollConcurrency and clientBurst, got: %v", err)
+	if !strings.Contains(err.Error(), "MR_POLL_CONCURRENCY") || !strings.Contains(err.Error(), "clientBurst") {
+		t.Fatalf("error should name MR_POLL_CONCURRENCY and clientBurst, got: %v", err)
+	}
+
+	err = ValidatePollConcurrency(DefaultMRPollConcurrency, 500)
+	if err == nil {
+		t.Fatal("expected failure when XR_POLL_CONCURRENCY exceeds clientBurst")
+	}
+	if !strings.Contains(err.Error(), "XR_POLL_CONCURRENCY") {
+		t.Fatalf("error should name XR_POLL_CONCURRENCY, got: %v", err)
 	}
 }
 
-func assertMRPollFitsBurst(concurrency, burst int, qps float32) error {
-	if concurrency < 1 {
-		return fmt.Errorf("mrPollConcurrency must be >= 1, got %d", concurrency)
+func TestConfigDefaultsMatchRatelimitDefaults(t *testing.T) {
+	// Not parallel: clears env via t.Setenv.
+	for _, k := range []string{"MR_POLL_CONCURRENCY", "XR_POLL_CONCURRENCY", "LIST_PAGE_SIZE"} {
+		t.Setenv(k, "")
 	}
-	if burst < 1 {
-		return fmt.Errorf("clientBurst must be >= 1, got %d", burst)
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
 	}
-	if qps < 1 {
-		return fmt.Errorf("clientQPS must be >= 1, got %v", qps)
+	if cfg.MRPollConcurrency != DefaultMRPollConcurrency {
+		t.Errorf("config MRPollConcurrency default %d != kube DefaultMRPollConcurrency %d", cfg.MRPollConcurrency, DefaultMRPollConcurrency)
 	}
-	if concurrency > burst {
-		return fmt.Errorf("mrPollConcurrency (%d) exceeds clientBurst (%d) — keep both in pkg/kube/ratelimit.go so the MR poll pool fits the client burst allowance", concurrency, burst)
+	if cfg.XRPollConcurrency != DefaultXRPollConcurrency {
+		t.Errorf("config XRPollConcurrency default %d != kube DefaultXRPollConcurrency %d", cfg.XRPollConcurrency, DefaultXRPollConcurrency)
 	}
-	return nil
+	if cfg.ListPageSize != DefaultListPageSize {
+		t.Errorf("config ListPageSize default %d != kube DefaultListPageSize %d", cfg.ListPageSize, DefaultListPageSize)
+	}
 }

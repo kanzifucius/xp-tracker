@@ -21,6 +21,7 @@ func TestRegisterSelfMetrics(t *testing.T) {
 
 	want := map[string]bool{
 		"xp_tracker_poll_duration_seconds":                  false,
+		"xp_tracker_poll_stage_duration_seconds":            false,
 		"xp_tracker_poll_errors_total":                      false,
 		"xp_tracker_last_successful_poll_timestamp_seconds": false,
 		"xp_tracker_store_claims":                           false,

@@ -47,6 +47,12 @@ data:
   # Optional: seconds between polling cycles. Default: 30
   POLL_INTERVAL_SECONDS: "30"
 
+  # Optional: inventory List fan-out (defaults 20). Must be <= client burst (200).
+  # Raise on GVR-heavy fleets; watch xp_tracker_poll_stage_duration_seconds.
+  # MR_POLL_CONCURRENCY: "20"
+  # XR_POLL_CONCURRENCY: "20"   # also used for claim GVR fan-out
+  # LIST_PAGE_SIZE: "500"
+
   # Optional: seconds between XRD/MRD re-discovery cycles. Default: 300.
   # Set to "0" to disable periodic re-discovery (startup discovery still runs).
   # DISCOVERY_INTERVAL_SECONDS: "300"

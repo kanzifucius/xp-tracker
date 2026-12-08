@@ -65,6 +65,9 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("load configuration: %w", err)
 	}
+	if err := kube.ValidatePollConcurrency(cfg.MRPollConcurrency, cfg.XRPollConcurrency); err != nil {
+		return fmt.Errorf("validate poll concurrency: %w", err)
+	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -88,6 +91,9 @@ func run() error {
 		"composition_label", cfg.CompositionLabelKey,
 		"composite_label", cfg.CompositeLabelKey,
 		"poll_interval_seconds", cfg.PollIntervalSeconds,
+		"mr_poll_concurrency", cfg.MRPollConcurrency,
+		"xr_poll_concurrency", cfg.XRPollConcurrency,
+		"list_page_size", cfg.ListPageSize,
 		"discovery_interval_seconds", cfg.DiscoveryIntervalSeconds,
 		"metrics_addr", cfg.MetricsAddr,
 		"log_level", cfg.LogLevel.String(),
