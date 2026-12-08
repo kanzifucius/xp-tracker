@@ -172,6 +172,9 @@ Defaults are **off**. Enable for stuck-after-ready / recreate-vs-rename panels.
 | `CONDITION_MESSAGE_INFO` | Emits `crossplane_{xr,mr}_condition_info` (Ready `message` truncated to 128 runes; treat as potentially high-cardinality / PII) |
 | `RESOURCE_IDENTITY_LABELS` | When a helper above is on, adds `uid` (and XR `composition_revision`) on those helper series only |
 
+!!! tip "Large XR / MR fleets"
+    Per-object XR and MR series (and the helpers above) dominate Prometheus cost as inventory grows. See [Performance at scale](../development/performance-scale.md) for the operator checklist and phased engineering plan.
+
 ## Deployment via ConfigMap
 
 In the Kustomize manifests, environment variables are stored in a ConfigMap and injected via `envFrom`:

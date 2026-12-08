@@ -166,3 +166,4 @@ nav:
   - Development:
       - Local Setup: development/local-setup.md
       - Contributing: development/contributing.md
+      - Performance at scale: development/performance-scale.md
