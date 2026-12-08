@@ -76,46 +76,48 @@ XR and MR collectors key on `name` (and MRs also on `external_name`, `provider_c
 2. Consider a **low-cardinality inventory mode** (aggregate by `group`/`kind`/`namespace`/`ready`/`reason`/…, drop `name` / `external_name`) behind an explicit env flag, keeping today’s per-object mode as default for smaller fleets.
 3. Split “inventory counts” from “identity / edge” series more aggressively so operators can disable the expensive surface without losing readiness rollups.
 
-### 2. Full-object List polling (highest API / CPU cost)
+### 2. Full-object List polling + empty MR GVR tax (highest API / CPU cost)
 
-Every cycle lists **full unstructured objects** for every XR GVR (sequentially) and every MR GVR (pool of 20). Conversion walks specs, conditions, ownerRefs, and resourceRefs even though exporters only need a thin metadata+status projection.
+Every cycle lists **full unstructured objects** for every XR GVR (sequentially) and every MR GVR (pool of 20). Conversion walks specs, conditions, ownerRefs, and resourceRefs even though exporters only need a thin metadata+status projection. With 1000+ Active MRDs, most MR GVRs are often **empty** each cycle, yet still pay a List round-trip (≈ `ceil(MR_GVR_count / 20)` waves even when all results are empty).
 
-**Impact:** API-server bytes and CPU, exporter allocs/GC, and wall-clock time dominated by paginated Lists when object bodies are large (provider MRs with big `status.atProvider`).
+**Impact:** API-server bytes and CPU, exporter allocs/GC, and wall-clock time dominated by GVR fan-out and large object bodies (provider MRs with big `status.atProvider`).
 
 **Directions**
 
 1. Prefer **metadata-oriented** list strategies where feasible (`PartialObjectMetadata` / metadata tables) **if** Ready/Synced and needed fields remain available; fall back to full objects when not.
-2. Longer term: **shared informers / watch caches** for hot GVRs so steady state is watch traffic, not full resync every `POLL_INTERVAL_SECONDS`.
-3. Make list page size and MR concurrency **configurable** (still constrained by client burst invariants in `pkg/kube/ratelimit.go`).
-4. Consider **protobuf** / Accept headers where the dynamic client stack allows, to cut JSON decode cost.
+2. **Skip or slow-probe cold/empty MR GVRs** (last-nonempty cache, longer probe cadence, or provider allowlists) so unused types do not tax every poll.
+3. Longer term: **shared informers / watch caches** for hot GVRs so steady state is watch traffic, not full resync every `POLL_INTERVAL_SECONDS`. RBAC already allows `watch`; the poller is List-only today (architecture diagrams that say “List / Watch” should be corrected).
+4. Make list page size and MR concurrency **configurable** (still constrained by client burst invariants in `pkg/kube/ratelimit.go`).
+5. Consider **protobuf** / Accept headers where the dynamic client stack allows, to cut JSON decode cost.
 
 ### 3. XR GVR polling is sequential
 
-Claims and XRs poll one GVR at a time; only MRs use `errgroup` concurrency. Clusters with many XRDs (nested platforms, many claims types) pay serial List latency before MR fan-out starts.
+Claims and XRs poll one GVR at a time; only MRs use `errgroup` concurrency. Clusters with many XRDs (nested platforms, many claim types) pay serial List latency before MR fan-out starts.
 
 **Directions**
 
 - Reuse the MR worker-pool pattern for XR (and optionally claim) GVRs with the same burst/QPS invariant tests.
 - Preserve enrichment ordering: enrichment still runs **after** all Replace* calls for the cycle.
 
-### 4. Enrichment under a single write lock (CPU + scrape latency)
+### 4. Enrichment and store lock contention (CPU + scrape latency)
 
-`EnrichXRClaims` can be O(XRs × claims) in the label-miss path. `lookupParentXR` / `lookupOwnerXR` / `findXRByResourceRef` scan XR inventory (and resourceRefs) per child/MR. The whole enrichment phase holds the store write lock, blocking scrapes that need snapshots.
+`EnrichXRClaims` can be O(XRs × claims) in the label-miss path. `lookupParentXR` / `lookupOwnerXR` / `findXRByResourceRef` scan XR inventory (and resourceRefs) per child/MR. The whole enrichment phase holds the store write lock, blocking scrapes that need snapshots. Concurrent MR workers also contend on `ReplaceMRs` write locks during the List phase. `XRInfo.ResourceRefs` retained for every XR grow memory with composed-child fan-out (needed today for owner fallback).
 
 **Directions**
 
 1. Build **indexes** once per cycle: UID → XR, `(namespace,name)` → XR, claim XRRef maps, inverted resourceRef → XR.
-2. Narrow lock scope: compute enrichments on snapshots, then apply a single swap / batched update.
+2. Narrow lock scope: compute enrichments on snapshots, then apply a single swap / batched update; reduce `Replace*` contention (per-GVR shards or batch apply after workers finish).
 3. Skip expensive resourceRef fallback when ownerRefs already resolve (already preferred; ensure it stays hot-path free).
 
 ### 5. Collect() rebuilds aggregations every scrape
 
-Collectors snapshot slices and rebuild `map[aggKey]val` on every Prometheus scrape. Fast scrapes relative to poll interval repeat the same work.
+Collectors snapshot slices and rebuild `map[aggKey]val` on every Prometheus scrape. Helper / relationship collectors may Snapshot again. Fast scrapes relative to poll interval repeat the same work. Very large `/metrics` payloads can approach the HTTP `WriteTimeout` (60s in `pkg/server`).
 
 **Directions**
 
 - Cache the last aggregation (or precompute gauges at end of poll) and invalidate on store generation / poll sequence.
-- Extend `performance_test.go` beyond 1k objects (10k / 50k) with allocs and wall-clock budgets.
+- Share one scrape-coherent snapshot across collectors instead of N independent copies.
+- Extend `performance_test.go` beyond 1k objects (10k / 50k) with allocs and wall-clock budgets; **add MR Collect and enrichment benches** (today only claim/XR Collect smoke tests exist).
 
 ### 6. Persistence amplification (S3 backend)
 
@@ -134,9 +136,10 @@ Ship guidance and observability so large fleets can be tuned with what already e
 | Work item | Detail |
 |---|---|
 | Cardinality / ops guide | This page + links from env-var docs: which flags to turn **off** first at scale |
-| Alert / dashboard notes | Tie scrape duration and `xp_tracker_poll_duration_seconds` to fleet size; call out readiness delays on first poll |
-| Scale bench harness | Synthetic store benches at 10k/50k XR+MR; optional kind soak with many MRD GVRs |
-| Self-metrics | Break down poll duration by stage (XR list, MR list, enrich, persist) and by GVR count |
+| Alert / dashboard notes | Tie scrape duration and `xp_tracker_poll_duration_seconds` to fleet size; call out readiness delays on first poll; note `xp_tracker_poll_errors_total{gvr=...}` grows with GVR inventory |
+| Docs accuracy | Architecture diagrams say List/Watch; implementation is List-only — fix wording |
+| Scale bench harness | Synthetic store benches at 10k/50k XR+MR **including MR Collect + enrichment**; optional kind soak with many MRD GVRs |
+| Self-metrics | Break down poll duration by stage (XR list, MR list, enrich, persist) and by GVR count / empty-GVR Lists |
 
 **Operator checklist (today)**
 
@@ -146,6 +149,7 @@ Ship guidance and observability so large fleets can be tuned with what already e
 4. Raise readiness `initialDelaySeconds` when first poll lists many GVRs (`docs/api/health.md`).
 5. Align Prometheus scrape interval with `POLL_INTERVAL_SECONDS` (scraping faster does not freshen data).
 6. Watch `xp_tracker_poll_duration_seconds`, `xp_tracker_store_*`, and `xp_tracker_poll_errors_total`.
+7. Prefer `STORE_BACKEND=memory` on huge fleets unless S3 restore is required.
 
 ### Phase 1 — Poll throughput (API wall clock)
 
@@ -153,6 +157,7 @@ Ship guidance and observability so large fleets can be tuned with what already e
 |---|---|---|
 | Configurable `MR_POLL_CONCURRENCY` (+ keep ≤ burst invariant) | Low | Env-driven; extend `TestMRPollConcurrencyFitsClientBurst` |
 | Concurrent XR (and claim) GVR polling | Medium | Same pool pattern; do not enrich mid-flight |
+| Cold/empty MR GVR probe cadence + optional provider allowlist | Medium | Cuts the “1000+ empty Lists” tax without dropping hot types |
 | Configurable list page size | Low | Default 500; tune for API latency vs chattiness |
 | Stage timing metrics | Low | Guides whether Lists or enrich dominate |
 
@@ -161,8 +166,9 @@ Ship guidance and observability so large fleets can be tuned with what already e
 | Work item | Risk | Notes |
 |---|---|---|
 | Per-cycle indexes for parent/owner/claim joins | Medium | Correctness-sensitive; expand store tests |
-| Generation-cached Collect aggregations | Medium | Must not serve torn label sets across metrics |
-| Heavier performance tests / benchmarks | Low | Gate CI on smaller sizes; larger sizes in optional job |
+| Reduce `Replace*` / Enrich write-lock contention | Medium | Batch apply after workers; scrape-friendly lock scope |
+| Generation-cached Collect + shared scrape snapshot | Medium | Must not serve torn label sets across metrics |
+| Heavier performance tests / benchmarks | Low | Gate CI on smaller sizes; larger sizes in optional job; cover MR Collect |
 
 ### Phase 3 — Cardinality product choices
 
@@ -191,10 +197,18 @@ Use these as gates when implementing phases (numbers are starting points — rec
 - `mrPollConcurrency ≤ clientBurst` (and any new pools) stay enforced by invariants tests.
 - `make ci` stays cluster-free; e2e/`workflow_dispatch` covers soak only when labelled or scheduled.
 
+## Quick mental model
+
+- **Poll time** ≈ f(#XR_GVRs sequential + ceil(#MR_GVRs / 20) + pages×500 + enrichment).
+- **Prometheus cost** ≈ f(≈6 × object_count × label_width).
+- **Memory** ≈ store structs (incl. ResourceRefs) + List decode buffers + scrape copies (+ S3 JSON if enabled).
+
+Polls do not overlap (single poller goroutine). If a cycle exceeds `POLL_INTERVAL_SECONDS`, ticker ticks are effectively skipped. xp-tracker remains a **single-replica** exporter — there is no sharded polling today.
+
 ## Implementation order (recommended)
 
-1. Phase 0 docs + stage timing metrics + larger synthetic benches.
-2. Phase 1 concurrency/config knobs (fastest wall-clock wins on GVR-heavy clusters).
+1. Phase 0 docs + stage timing metrics + larger synthetic benches (incl. MR Collect).
+2. Phase 1 concurrency/config knobs **and cold-GVR probing** (fastest wall-clock wins on GVR-heavy clusters).
 3. Phase 2 indexes + Collect caching (CPU wins on object-heavy clusters).
 4. Phase 3 cardinality mode only after measuring series impact on a real Prometheus.
 5. Phase 4 informers/partial metadata once List bytes dominate and knobs are insufficient.
