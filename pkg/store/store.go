@@ -159,8 +159,8 @@ type Snapshot struct {
 // All public methods are safe for concurrent use.
 type MemoryStore struct {
 	mu       sync.RWMutex
-	claims   map[string]ClaimInfo   // keyed by "namespace/name"
-	xrs      map[string]XRInfo      // keyed by "namespace/name", or "name" when cluster-scoped
+	claims   map[string]ClaimInfo   // keyed by "gvr|namespace/name" (GVR-aware)
+	xrs      map[string]XRInfo      // keyed by "gvr|namespace/name" (or gvr|name when cluster-scoped)
 	mrs      map[string]MRInfo      // keyed by "namespace/name"
 	packages map[string]PackageInfo // keyed by kind/name (cluster-scoped)
 }
@@ -179,6 +179,8 @@ func New() *MemoryStore {
 // The gvr string identifies which GVR produced these items (e.g. "group/version/resource").
 // Items belonging to this GVR that are no longer present are removed.
 // Items from other GVRs are left untouched.
+// Keys include the GVR so two claim kinds that share a namespace/name do not collide
+// (important once claim GVR Lists run concurrently).
 func (s *MemoryStore) ReplaceClaims(gvr string, items []ClaimInfo) {
 	newKeys := make(map[string]struct{}, len(items))
 	s.mu.Lock()
@@ -186,7 +188,7 @@ func (s *MemoryStore) ReplaceClaims(gvr string, items []ClaimInfo) {
 
 	// Add/update incoming items.
 	for _, c := range items {
-		key := objectKey(c.Namespace, c.Name)
+		key := claimKey(gvr, c.Namespace, c.Name)
 		newKeys[key] = struct{}{}
 		s.claims[key] = c
 	}
@@ -657,6 +659,12 @@ func objectKey(namespace, name string) string {
 		return name
 	}
 	return namespace + "/" + name
+}
+
+// claimKey produces a map key that includes GVR so distinct claim kinds sharing
+// a namespace/name remain distinct entries.
+func claimKey(gvr, namespace, name string) string {
+	return gvr + "|" + objectKey(namespace, name)
 }
 
 // xrKey produces a map key that includes GVR so distinct XR kinds sharing a

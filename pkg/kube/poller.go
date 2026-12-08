@@ -142,8 +142,10 @@ func (p *Poller) poll(ctx context.Context) {
 			slog.Error("failed to persist store snapshot", "error", err)
 		} else {
 			metrics.S3PersistDuration.Observe(time.Since(persistStart).Seconds())
-			metrics.PollStageDuration.WithLabelValues(metrics.PollStagePersist).Observe(time.Since(persistStart).Seconds())
 		}
+		// Record stage duration for both success and failure so slow failed
+		// persists still show up in xp_tracker_poll_stage_duration_seconds.
+		metrics.PollStageDuration.WithLabelValues(metrics.PollStagePersist).Observe(time.Since(persistStart).Seconds())
 	}
 
 	// Update self-monitoring gauges.
